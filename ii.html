@@ -1,0 +1,706 @@
+<!doctype html>
+<meta name="viewport" content="1024" />
+<!-- Quick View modal, substances data, and enhanced motion styles/JS -->
+<style>
+/* Quick view modal */
+.qv-backdrop{
+    position:fixed;inset:0;display:none;align-items:center;justify-content:center;
+    background:rgba(10,10,10,0.35);backdrop-filter:blur(4px);z-index:9999;
+    opacity:0;transition:opacity .24s ease;
+}
+.qv-backdrop.qv-open{display:flex;opacity:1}
+.qv-modal{
+    width:clamp(300px,46vw,720px);max-height:85vh;overflow:auto;
+    background:linear-gradient(180deg,#fff, #f8efe2);
+    border-radius:14px;box-shadow:0 30px 60px rgba(30,20,10,0.18);
+    padding:20px;transform:translateY(14px) scale(.98);transition:transform .28s cubic-bezier(.2,.9,.25,1),opacity .22s;
+    opacity:0;
+}
+.qv-backdrop.qv-open .qv-modal{transform:translateY(0) scale(1);opacity:1}
+
+/* Header row inside modal */
+.qv-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.qv-title{font-family:'Playfair Display',serif;font-size:20px;color:var(--brown-800);font-weight:700}
+.qv-sub{color:#6a442f;font-size:13px}
+
+/* substance chips and groups */
+.qv-notes{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.qv-chip{padding:6px 10px;border-radius:999px;background:linear-gradient(180deg,rgba(230,210,188,0.9),rgba(214,186,150,0.98));color:var(--brown-800);font-weight:600;font-size:13px;border:1px solid rgba(86,55,40,0.06)}
+.qv-section{margin-top:14px}
+.qv-section h4{margin:0 0 8px 0;font-size:14px;color:var(--brown-600)}
+
+/* action row */
+.qv-actions{display:flex;gap:10px;margin-top:16px;align-items:center}
+.qv-actions .btn{transition:transform .18s cubic-bezier(.2,.9,.25,1),box-shadow .18s}
+.qv-actions .btn:active{transform:translateY(2px) scale(.995)}
+.qv-actions .ghost{background:transparent;border:1px solid rgba(90,56,38,0.12);}
+
+/* subtle animated accents */
+@keyframes popIn{0%{transform:scale(.96);opacity:0}60%{transform:scale(1.02)}100%{transform:scale(1);opacity:1}}
+.qv-chip{animation:popIn .26s ease both}
+
+/* enhance option motions (buttons inside product cards) */
+.products-grid .add .btn{transition:transform .18s cubic-bezier(.2,.9,.25,1),box-shadow .18s}
+.products-grid .add .btn:hover{transform:translateY(-6px) rotate(-1deg);box-shadow:0 18px 30px rgba(120,75,45,0.16)}
+.products-grid .add .nav-btn{transition:transform .14s ease, background-color .14s}
+.products-grid .add .nav-btn:hover{transform:translateY(-4px) scale(1.02);background:rgba(90,56,38,0.04)}
+
+/* small responsive tweaks for modal */
+@media (max-width:640px){
+    .qv-modal{width:92vw;padding:16px}
+    .qv-title{font-size:18px}
+}
+</style>
+
+<script>
+document.addEventListener('DOMContentLoaded', function(){
+    // create modal container
+    const bd = document.createElement('div');
+    bd.className = 'qv-backdrop';
+    bd.innerHTML = `
+        <div class="qv-modal" role="dialog" aria-modal="true" aria-label="Quick view">
+            <div class="qv-head">
+                <div>
+                    <div class="qv-title" id="qv-name"></div>
+                    <div class="qv-sub" id="qv-desc"></div>
+                </div>
+                <div style="text-align:right">
+                    <div id="qv-price" style="font-weight:800;color:var(--brown-600)"></div>
+                </div>
+            </div>
+            <div class="qv-section">
+                <h4>Top · Middle · Base</h4>
+                <div class="qv-notes" id="qv-notes"></div>
+            </div>
+            <div class="qv-section">
+                <h4>Full substances</h4>
+                <div id="qv-full" style="color:#6a442f;font-size:13px;line-height:1.45"></div>
+            </div>
+            <div class="qv-actions">
+                <button class="btn" id="qv-add">Add to cart</button>
+                <button class="btn ghost" id="qv-close">Close</button>
+            </div>
+        </div>
+    `;
+    document.body.appendChild(bd);
+
+    // example substances per product id (can be extended)
+    const SUBSTANCES = {
+        1: {top:['Bergamot','Citrus Peel'], middle:['Amber','Vanilla'], base:['Oud','Tonka Bean'], full:'Ambroxan, Labdanum, Vanilla, Oud, Tonka Bean, Bergamot'},
+        2: {top:['Bergamot','Lemon Zest'], middle:['Jasmine','Neroli'], base:['Cedar','Musk'], full:'Bergamot, Lemon, Jasmine, Neroli, Cedarwood, Musk'},
+        3: {top:['Black Pepper'], middle:['Tobacco','Leather'], base:['Incense','Patchouli'], full:'Black Pepper, Leather Accord, Tobacco Absolute, Incense, Patchouli'},
+        4: {top:['Pink Pepper'], middle:['Damask Rose'], base:['Sandalwood','Ambergris'], full:'Pink Pepper, Damask Rose, Sandalwood, Ambergris, Musk'},
+        5: {top:['Sea Salt','Ozonic'], middle:['White Flowers'], base:['White Musk','Driftwood'], full:'Sea Salt Accord, Ozonic Notes, Jasmine, White Musk, Driftwood'},
+        6: {top:['Saffron'], middle:['Smoky Oud'], base:['Leather','Amber'], full:'Saffron, Oud, Leather Accord, Amber, Resinous Notes'}
+    };
+
+    const backdrop = bd;
+    const modal = bd.querySelector('.qv-modal');
+    const nameEl = document.getElementById('qv-name');
+    const descEl = document.getElementById('qv-desc');
+    const priceEl = document.getElementById('qv-price');
+    const notesEl = document.getElementById('qv-notes');
+    const fullEl = document.getElementById('qv-full');
+    const addBtn = document.getElementById('qv-add');
+    const closeBtn = document.getElementById('qv-close');
+
+    let currentId = null;
+
+    function openModalFor(product){
+        currentId = product.id;
+        nameEl.textContent = product.name;
+        descEl.textContent = product.desc;
+        priceEl.textContent = (typeof window.money==='function') ? money(product.price) : ('$' + product.price.toFixed(2));
+        // populate notes (grouped)
+        const sub = SUBSTANCES[product.id] || {};
+        notesEl.innerHTML = '';
+        ['top','middle','base'].forEach(k=>{
+            const arr = sub[k] || [];
+            arr.forEach(s=>{
+                const c = document.createElement('div');
+                c.className = 'qv-chip';
+                c.textContent = s;
+                notesEl.appendChild(c);
+            });
+        });
+        fullEl.textContent = sub.full || 'Proprietary blend — select to view details with seller.';
+        // animated reveal
+        requestAnimationFrame(()=> backdrop.classList.add('qv-open'));
+        // focus add
+        addBtn.focus();
+        // subtle pulse on add button
+        addBtn.animate([{transform:'scale(1)'},{transform:'scale(1.04)'},{transform:'scale(1)'}],{duration:420,iterations:1,easing:'ease-out'});
+    }
+
+    function closeModal(){
+        backdrop.classList.remove('qv-open');
+        // wait for transition to hide completely
+        setTimeout(()=>{ backdrop.style.display = 'none'; backdrop.style.display = ''; },260);
+        currentId = null;
+    }
+
+    // close when clicking backdrop (but not modal)
+    backdrop.addEventListener('click', (ev)=>{
+        if(ev.target === backdrop) closeModal();
+    });
+    closeBtn.addEventListener('click', closeModal);
+    document.addEventListener('keydown', (ev)=>{
+        if(ev.key === 'Escape' && backdrop.classList.contains('qv-open')) closeModal();
+    });
+
+    addBtn.addEventListener('click', ()=>{
+        if(!currentId) return;
+        // reuse existing addToCart if available, else emulate
+        if(typeof window.addToCart === 'function'){
+            addToCart(currentId);
+        } else {
+            // basic fallback
+            const evt = new Event('add-to-cart');
+            document.dispatchEvent(evt);
+        }
+        // give feedback then close
+        addBtn.animate([{transform:'translateY(0)'},{transform:'translateY(-6px)'},{transform:'translateY(0)'}],{duration:360});
+        setTimeout(closeModal,220);
+    });
+
+    // wait for PRODUCTS to exist (script below defines it)
+    const waitProducts = setInterval(()=>{
+        if(window.PRODUCTS && Array.isArray(window.PRODUCTS)){
+            clearInterval(waitProducts);
+            // override global quickView function so in-page onclick calls our modal
+            const original = window.quickView;
+            window.quickView = function(id){
+                const product = PRODUCTS.find(p=>p.id===id);
+                if(!product){
+                    // fallback to original behavior if any
+                    if(typeof original === 'function') return original(id);
+                    return;
+                }
+                openModalFor(product);
+            };
+        }
+    },40);
+});
+</script>
+<script>
+document.addEventListener('DOMContentLoaded', function(){
+    // remove any buttons mentioning "sell"
+    document.querySelectorAll('button').forEach(b=>{
+        if(b.textContent && b.textContent.toLowerCase().includes('sell')) b.remove();
+    });
+
+    // remove Sell card(s) in How it works
+    document.querySelectorAll('h3').forEach(h=>{
+        if(h.textContent && h.textContent.trim().toLowerCase() === 'sell'){
+            const card = h.closest('div');
+            if(card) card.remove();
+        }
+    });
+
+    // add phone number and location to header nav (before cart)
+    const nav = document.querySelector('header nav');
+    if(nav){
+        const info = document.createElement('div');
+        info.style.display = 'flex';
+        info.style.gap = '10px';
+        info.style.alignItems = 'center';
+        const phone = document.createElement('a');
+        phone.href = 'tel:+15551234567';
+        phone.textContent = '+1 (555) 123-4567';
+        phone.style.fontWeight = '700';
+        phone.style.color = 'var(--brown-800)';
+        phone.style.textDecoration = 'none';
+        const loc = document.createElement('div');
+        loc.textContent = 'Bloom City';
+        loc.style.fontSize = '13px';
+        loc.style.color = '#6a442f';
+        info.appendChild(phone);
+        info.appendChild(loc);
+        const cart = nav.querySelector('.cart');
+        if(cart) nav.insertBefore(info, cart);
+        else nav.appendChild(info);
+    }
+
+    // convert any "Call" buttons to tel links
+    document.querySelectorAll('button').forEach(b=>{
+        if(b.textContent && b.textContent.toLowerCase().includes('call')){
+            const a = document.createElement('a');
+            a.href = 'tel:+15551234567';
+            a.style.display = 'inline-block';
+            a.appendChild(b.cloneNode(true));
+            b.replaceWith(a);
+        }
+    });
+});
+</script>
+<script>
+document.addEventListener('DOMContentLoaded', function(){
+    const css = `
+        /* Force two columns on wider displays, one column on small screens */
+        .products-grid{ grid-template-columns: repeat(2, minmax(0,1fr)) !important; gap:16px; }
+
+        /* Tweak spacing/scale for phones */
+        @media (max-width:720px){
+            .products-grid{ grid-template-columns: repeat(1, minmax(0,1fr)) !important; }
+            .hero{ padding:24px 4vw !important; min-height: fit-content; }
+            .hero h1{ font-size:36px !important; line-height:1.06; }
+            .bottle{ display:none !important; }
+            header{ padding:10px 14px !important; }
+            .logo{ width:44px; height:44px; border-radius:10px; }
+            .products-grid .card{ padding:14px; }
+        }
+    `;
+    const s = document.createElement('style');
+    s.appendChild(document.createTextNode(css));
+    document.head.appendChild(s);
+});
+</script>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>SalvoFragrance</title>
+    <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@600;700&family=Inter:wght@300;400;600&display=swap" rel="stylesheet">
+    <style>
+        :root{
+            --brown-800:#5a3826;
+            --brown-600:#8a5a3d;
+            --beige:#f5efe6;
+            --sand:#d6c2a0;
+            --accent:#c89b6a;
+            --glass: rgba(255,255,255,0.06);
+            --card-shadow: 0 10px 25px rgba(86,55,40,0.12);
+        }
+        *{box-sizing:border-box}
+        html,body{height:100%}
+        body{
+            margin:0;
+            font-family:Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial;
+            background: linear-gradient(180deg,var(--beige) 0%, #f9f6f2 40%, #efe8de 100%);
+            color:var(--brown-800);
+            -webkit-font-smoothing:antialiased;
+            -moz-osx-font-smoothing:grayscale;
+            overflow-y:scroll;
+            line-height:1.4;
+        }
+
+        /* header */
+        header{
+            position:sticky; top:0; z-index:100;
+            backdrop-filter: blur(6px);
+            background: linear-gradient(180deg, rgba(245,239,230,0.9), rgba(245,239,230,0.6));
+            border-bottom:1px solid rgba(90,56,38,0.06);
+            display:flex; align-items:center; justify-content:space-between;
+            gap:16px; padding:12px 28px;
+        }
+        .brand{
+            display:flex; gap:16px; align-items:center;
+        }
+        .logo{
+            width:56px; height:56px; border-radius:12px;
+            display:grid; place-items:center;
+            background: linear-gradient(135deg,var(--brown-600), var(--accent));
+            box-shadow: 0 6px 18px rgba(120,75,45,0.18);
+            color:var(--beige); font-family: 'Playfair Display', serif; font-weight:700;
+            transform: rotate(-6deg);
+        }
+        .title{
+            font-family: 'Playfair Display', serif;
+            font-size:20px; color:var(--brown-800);
+            letter-spacing:1px;
+        }
+        nav{display:flex; gap:10px; align-items:center}
+        .nav-btn{
+            background:none; border:0; padding:8px 12px; border-radius:8px; cursor:pointer;
+            color:var(--brown-800); font-weight:600;
+            transition:all .22s ease;
+        }
+        .nav-btn:hover{transform:translateY(-3px); color:var(--brown-600)}
+        .cart{
+            position:relative; display:flex; gap:8px; align-items:center;
+            padding:6px 10px; border-radius:10px; background:linear-gradient(180deg, rgba(88,63,48,0.06), rgba(255,255,255,0.02));
+            border:1px solid rgba(86,55,40,0.04);
+        }
+        .cart-count{
+            position:absolute; top:-6px; right:-6px; background:var(--accent); color:white; font-size:12px;
+            width:20px; height:20px; border-radius:50%; display:grid; place-items:center; font-weight:700;
+            box-shadow:0 4px 10px rgba(200,155,106,0.18);
+        }
+
+        /* hero */
+        .hero{
+            min-height:62vh; display:flex; align-items:center; gap:40px;
+            padding:48px 6vw; position:relative; overflow:hidden;
+            background:
+                radial-gradient(800px 250px at 10% 20%, rgba(200,155,106,0.06), transparent 10%),
+                linear-gradient(180deg, rgba(255,255,255,0.35), rgba(245,239,230,0.3));
+            border-bottom: 1px solid rgba(86,55,40,0.04);
+        }
+        .hero-left{max-width:720px}
+        .hero h1{
+            margin:0; font-family:'Playfair Display', serif; font-size:52px; line-height:1.02;
+            background: linear-gradient(90deg,var(--brown-800), #3b2416 30%, var(--accent) 75%);
+            -webkit-background-clip:text; background-clip:text; color:transparent;
+            text-shadow: 0 6px 20px rgba(120,75,45,0.08);
+            letter-spacing:1px;
+            transform-origin:left;
+            animation: floatTitle 6s ease-in-out infinite;
+        }
+        @keyframes floatTitle{
+            0%{transform: translateY(0)}
+            50%{transform: translateY(-6px)}
+            100%{transform: translateY(0)}
+        }
+        .tagline{color:#6a442f; font-size:18px; margin-top:10px; max-width:58ch}
+        .cta-row{margin-top:20px; display:flex; gap:12px; align-items:center}
+        .btn{
+            padding:12px 18px; border-radius:12px; border:0; cursor:pointer; font-weight:700;
+            background: linear-gradient(90deg,var(--brown-600), var(--accent)); color:var(--beige);
+            box-shadow: 0 10px 22px rgba(120,75,45,0.12); transition:transform .18s ease, box-shadow .18s ease;
+        }
+        .btn:hover{transform:translateY(-4px); box-shadow:0 18px 30px rgba(120,75,45,0.16)}
+        .ghost{
+            background:transparent; border:1px solid rgba(90,56,38,0.12); color:var(--brown-800);
+        }
+
+        /* floating bottles (decor) */
+        .bottle{
+            position:absolute; right:8vw; top:8vh; width:160px; height:260px; transform-origin:center;
+            filter: drop-shadow(0 12px 24px rgba(86,55,40,0.12));
+            animation: bob 6s ease-in-out infinite;
+            transition:transform .18s ease;
+        }
+        .bottle svg{width:100%; height:100%}
+        @keyframes bob{
+            0%{transform: translateY(0) rotate(-4deg)}
+            50%{transform: translateY(-18px) rotate(4deg)}
+            100%{transform: translateY(0) rotate(-4deg)}
+        }
+
+        /* products */
+        .section{padding:48px 6vw}
+        .products-grid{
+            display:grid; gap:18px; grid-template-columns: repeat(auto-fit, minmax(220px,1fr));
+        }
+        .card{
+            background:linear-gradient(180deg, rgba(255,255,255,0.92), rgba(245,239,230,0.8));
+            border-radius:16px; padding:18px; box-shadow: var(--card-shadow);
+            border:1px solid rgba(86,55,40,0.04); transition:transform .22s cubic-bezier(.16,.8,.32,1), box-shadow .22s;
+            overflow:hidden; position:relative;
+        }
+        .card:hover{transform:translateY(-8px); box-shadow: 0 22px 40px rgba(86,55,40,0.14)}
+        .product-art{height:140px; display:grid; place-items:center}
+        .product-art svg{width:80px; opacity:0.92; filter: drop-shadow(0 8px 18px rgba(120,75,45,0.06))}
+        .meta{display:flex; justify-content:space-between; align-items:center; gap:10px}
+        .p-name{font-weight:700; color:var(--brown-800)}
+        .p-desc{color:#74503e; font-size:13px; margin-top:6px}
+        .price{font-weight:800; color:var(--brown-600)}
+        .add{
+            margin-top:12px; display:flex; gap:8px; align-items:center;
+        }
+
+        /* cart sidebar */
+        .cart-panel{
+            position:fixed; right:20px; top:80px; width:340px; max-width:90vw; background:linear-gradient(180deg, white, var(--beige));
+            box-shadow:0 30px 60px rgba(80,45,25,0.12); border-radius:14px; padding:16px; z-index:120;
+            transform: translateY(12px); border:1px solid rgba(86,55,40,0.04)
+        }
+        .cart-panel h3{margin:0 0 10px 0; font-family:'Playfair Display', serif}
+        .cart-items{max-height:320px; overflow:auto; padding-right:6px}
+        .cart-row{display:flex; gap:10px; align-items:center; margin-bottom:12px}
+        .mini-art{width:54px; height:54px; border-radius:8px; background:linear-gradient(180deg,var(--sand), #e8d8bf); display:grid; place-items:center; font-weight:700; color:var(--brown-800)}
+        .cart-footer{display:flex; justify-content:space-between; align-items:center; margin-top:10px; gap:8px}
+        .small{font-size:13px; color:#6a442f}
+
+        /* footer */
+        footer{padding:36px 6vw; color:#6a442f; border-top:1px solid rgba(86,55,40,0.04); display:flex; justify-content:space-between; gap:20px; flex-wrap:wrap}
+        .socials{display:flex; gap:10px; align-items:center}
+        .chip{padding:6px 10px; background:var(--glass); border-radius:8px; font-size:13px}
+
+        /* responsive */
+        @media (max-width:900px){
+            .hero{padding:36px 5vw; flex-direction:column; align-items:flex-start}
+            .bottle{display:none}
+            .hero h1{font-size:40px}
+        }
+    </style>
+</head>
+<body>
+    <header>
+        <div class="brand">
+            <div class="logo" aria-hidden>SF</div>
+            <div>
+                <div class="title">SalvoFragrance</div>
+                <div style="font-size:12px;color:#7a5236">Curated perfumes — buy & sell</div>
+            </div>
+        </div>
+
+        <nav>
+            <button class="nav-btn" onclick="scrollToSection('products')">Shop</button>
+            <button class="nav-btn" onclick="scrollToSection('how')">How it Works</button>
+            <button class="nav-btn" onclick="scrollToSection('contact')">Contact</button>
+            <div class="cart" role="button" onclick="toggleCart()">
+                🧾
+                <div style="font-size:13px;color:#6a442f;margin-left:6px">Cart</div>
+                <div class="cart-count" id="cart-count" style="display:none">0</div>
+            </div>
+        </nav>
+    </header>
+
+    <main>
+        <section class="hero" aria-label="Hero">
+            <div class="hero-left">
+                <h1>SalvoFragrance</h1>
+                <p class="tagline">Discover, sell, and collect elegant perfumes. Handpicked blends, bespoke bottles, and a marketplace that feels like an atelier.</p>
+                <div class="cta-row">
+                    <button class="btn" onclick="scrollToSection('products')">Shop Collections</button>
+                    <button class="btn ghost" onclick="scrollToSection('how')">Sell with Salvo</button>
+                </div>
+                <div style="margin-top:14px;color:#74503e;font-size:14px">Free shipping over $80 • Secure payments • 14-day returns</div>
+            </div>
+
+            <!-- decorative floating bottle -->
+            <div class="bottle" aria-hidden>
+                <svg viewBox="0 0 120 200" xmlns="http://www.w3.org/2000/svg">
+                    <defs>
+                        <linearGradient id="g1" x1="0" x2="1">
+                            <stop offset="0" stop-color="#f7ead9"/>
+                            <stop offset="1" stop-color="#e7ccb0"/>
+                        </linearGradient>
+                        <linearGradient id="g2" x1="0" x2="1">
+                            <stop offset="0" stop-color="#c89b6a"/>
+                            <stop offset="1" stop-color="#8a5a3d"/>
+                        </linearGradient>
+                    </defs>
+                    <g transform="translate(10,6)">
+                        <rect x="30" y="6" rx="6" ry="6" width="40" height="12" fill="url(#g2)"/>
+                        <rect x="8" y="18" rx="18" ry="18" width="96" height="140" fill="url(#g1)" stroke="#d7bfa0" stroke-width="2"/>
+                        <ellipse cx="56" cy="154" rx="26" ry="8" fill="#e7d1b8" opacity="0.9"/>
+                        <path d="M56 36c10 0 22 6 22 18 0 18-22 34-22 34s-22-16-22-34c0-12 12-18 22-18z" fill="#fff" opacity="0.06"/>
+                    </g>
+                </svg>
+            </div>
+        </section>
+
+        <section id="products" class="section" aria-label="Products">
+            <h2 style="font-family:'Playfair Display', serif; margin:0 0 14px 0">Featured Perfumes</h2>
+            <div class="products-grid" id="products-grid"></div>
+        </section>
+
+        <section id="how" class="section" aria-label="How it works">
+            <h2 style="font-family:'Playfair Display', serif;">Buy & Sell — Simple</h2>
+            <div style="display:flex;gap:18px;margin-top:14px;flex-wrap:wrap">
+                <div style="flex:1;min-width:220px;background:linear-gradient(180deg, #fff, #fbf6ef);padding:16px;border-radius:12px;border:1px solid rgba(86,55,40,0.04)">
+                    <h3 style="margin:0 0 8px 0">Buy</h3>
+                    <p class="small">Curated picks, secure checkout, and taste-based recommendations.</p>
+                </div>
+                <div style="flex:1;min-width:220px;background:linear-gradient(180deg, #fff, #fbf6ef);padding:16px;border-radius:12px;border:1px solid rgba(86,55,40,0.04)">
+                    <h3 style="margin:0 0 8px 0">Sell</h3>
+                    <p class="small">List your bottles quickly — we handle verification and secure payouts.</p>
+                </div>
+                <div style="flex:1;min-width:220px;background:linear-gradient(180deg, #fff, #fbf6ef);padding:16px;border-radius:12px;border:1px solid rgba(86,55,40,0.04)">
+                    <h3 style="margin:0 0 8px 0">Collect</h3>
+                    <p class="small">Build a personal collection with notes, ratings, and provenance.</p>
+                </div>
+            </div>
+        </section>
+
+        <section id="contact" class="section" aria-label="Contact">
+            <div style="display:flex;gap:22px;flex-wrap:wrap">
+                <div style="flex:2;min-width:260px">
+                    <h2 style="font-family:'Playfair Display', serif;margin-top:0">Get in touch</h2>
+                    <p class="small">Questions about an item or selling? Reach out — we respond quickly.</p>
+                    <form id="contact-form" style="display:flex;flex-direction:column;gap:10px;margin-top:12px;max-width:520px">
+                        <input name="name" placeholder="Your name" style="padding:12px;border-radius:10px;border:1px solid rgba(86,55,40,0.06)"/>
+                        <input name="email" placeholder="Email" style="padding:12px;border-radius:10px;border:1px solid rgba(86,55,40,0.06)"/>
+                        <textarea name="message" rows="4" placeholder="Message" style="padding:12px;border-radius:10px;border:1px solid rgba(86,55,40,0.06)"></textarea>
+                        <div style="display:flex;gap:10px">
+                            <button class="btn" type="submit">Send</button>
+                            <button class="btn ghost" type="button" onclick="alert('Demo only')">Call us</button>
+                        </div>
+                    </form>
+                </div>
+                <div style="flex:1;min-width:220px">
+                    <h3 style="margin-top:0">Salon</h3>
+                    <p class="small">123 Atelier Lane<br/>Bloom City, Earth</p>
+                    <div style="margin-top:12px" class="chip">Open Tue–Sun • 10:00–18:00</div>
+                </div>
+            </div>
+        </section>
+
+    </main>
+
+    <!-- cart panel (hidden by default) -->
+    <div id="cart-panel" class="cart-panel" style="display:none">
+        <h3>Cart</h3>
+        <div id="cart-items" class="cart-items"></div>
+        <div class="cart-footer">
+            <div>
+                <div class="small">Subtotal</div>
+                <div style="font-weight:800;color:var(--brown-600)" id="cart-subtotal">$0.00</div>
+            </div>
+            <div style="display:flex;flex-direction:column;gap:8px">
+                <button class="btn" onclick="checkout()">Checkout</button>
+                <button class="nav-btn" onclick="clearCart()">Clear</button>
+            </div>
+        </div>
+    </div>
+
+    <footer>
+        <div>
+            <div style="font-weight:700">SalvoFragrance</div>
+            <div style="font-size:13px;color:#6a442f">Refined scents & trusted marketplace</div>
+        </div>
+        <div class="socials">
+            <div class="chip">Instagram</div>
+            <div class="chip">Pinterest</div>
+            <div class="chip">Twitter</div>
+        </div>
+    </footer>
+
+    <script>
+        // Demo product data
+        const PRODUCTS = [
+            {id:1,name:"Amber Velvet",desc:"Warm amber with vanilla & oud",price:88},
+            {id:2,name:"Citrus Bloom",desc:"Bright bergamot with jasmine",price:64},
+            {id:3,name:"Nocturne Mist",desc:"Leather, tobacco & incense",price:120},
+            {id:4,name:"Sable Rose",desc:"Damask rose on a woody base",price:95},
+            {id:5,name:"Sea Whisper",desc:"Marine notes with white musk",price:52},
+            {id:6,name:"Gilded Oud",desc:"Smoky oud and saffron",price:150}
+        ];
+
+        const grid = document.getElementById('products-grid');
+        const cartCountEl = document.getElementById('cart-count');
+        const cartPanel = document.getElementById('cart-panel');
+        const cartItemsEl = document.getElementById('cart-items');
+        const cartSubtotalEl = document.getElementById('cart-subtotal');
+
+        let CART = {};
+
+        function money(n){ return '$' + n.toFixed(2) }
+
+        function renderProducts(){
+            grid.innerHTML = '';
+            PRODUCTS.forEach(p=>{
+                const card = document.createElement('div'); card.className='card';
+                card.innerHTML = `
+                    <div class="product-art">${svgBottle(p.id)}</div>
+                    <div class="meta"><div><div class="p-name">${p.name}</div><div class="p-desc">${p.desc}</div></div><div class="price">${money(p.price)}</div></div>
+                    <div class="add">
+                        <button class="btn" onclick="addToCart(${p.id})">Add to cart</button>
+                        <button class="nav-btn" onclick="quickView(${p.id})">Quick view</button>
+                    </div>
+                `;
+                grid.appendChild(card);
+            });
+        }
+
+        function svgBottle(seed){
+            // simple SVG placeholder with mild color variance
+            const hue = 20 + (seed*37)%40;
+            return `<svg viewBox="0 0 120 160" xmlns="http://www.w3.org/2000/svg">
+                <defs><linearGradient id="g${seed}" x1="0" x2="1"><stop offset="0" stop-color="hsl(${hue} 50% 85%)"/><stop offset="1" stop-color="hsl(${hue} 40% 70%)"/></linearGradient></defs>
+                <g transform="translate(10,6)">
+                    <rect x="30" y="4" rx="6" ry="6" width="40" height="10" fill="hsl(${hue} 35% 45%)"/>
+                    <rect x="8" y="16" rx="14" ry="14" width="96" height="120" fill="url(#g${seed})" stroke="rgba(120,75,45,0.08)" />
+                </g></svg>`;
+        }
+
+        function addToCart(id){
+            CART[id] = (CART[id] || 0) + 1;
+            updateCartUI();
+            // subtle animation: flash cart
+            const el = document.querySelector('.cart');
+            el.animate([{transform:'scale(1)'},{transform:'scale(1.06)'},{transform:'scale(1)'}],{duration:260});
+        }
+
+        function updateCartUI(){
+            const ids = Object.keys(CART);
+            let total = 0, count = 0;
+            cartItemsEl.innerHTML = '';
+            ids.forEach(id=>{
+                const prod = PRODUCTS.find(p=>p.id==id);
+                const qty = CART[id];
+                total += prod.price * qty;
+                count += qty;
+                const row = document.createElement('div'); row.className='cart-row';
+                row.innerHTML = `
+                    <div class="mini-art">${prod.name.split(' ')[0][0]}${prod.name.split(' ')[1]?prod.name.split(' ')[1][0]:''}</div>
+                    <div style="flex:1">
+                        <div style="font-weight:700">${prod.name}</div>
+                        <div class="small">${money(prod.price)} × ${qty}</div>
+                    </div>
+                    <div style="display:flex;flex-direction:column;gap:6px">
+                        <button class="nav-btn" onclick="increment(${id})">＋</button>
+                        <button class="nav-btn" onclick="decrement(${id})">－</button>
+                    </div>
+                `;
+                cartItemsEl.appendChild(row);
+            });
+            cartSubtotalEl.textContent = money(total);
+            if(count>0){
+                cartCountEl.style.display='grid';
+                cartCountEl.textContent = count;
+            } else {
+                cartCountEl.style.display='none';
+            }
+            // if cart open update contents immediately
+            if(cartPanel.style.display !== 'none'){
+                cartPanel.style.display='block';
+            }
+        }
+
+        function increment(id){ addToCart(id) }
+        function decrement(id){
+            if(!CART[id]) return;
+            CART[id]--;
+            if(CART[id]<=0) delete CART[id];
+            updateCartUI();
+        }
+
+        function toggleCart(){
+            cartPanel.style.display = cartPanel.style.display === 'none' ? 'block' : 'none';
+            updateCartUI();
+        }
+
+        function clearCart(){
+            CART = {};
+            updateCartUI();
+        }
+
+        function checkout(){
+            if(Object.keys(CART).length===0){ alert('Cart empty'); return; }
+            alert('Checkout demo — thank you!');
+            clearCart();
+        }
+
+        function quickView(id){
+            const p = PRODUCTS.find(x=>x.id===id);
+            alert(p.name + "\\n\\n" + p.desc + "\\n\\nPrice: " + money(p.price));
+        }
+
+        function scrollToSection(id){
+            const el = document.getElementById(id);
+            if(el) el.scrollIntoView({behavior:'smooth',block:'start'});
+        }
+
+        // contact form demo
+        document.getElementById('contact-form').addEventListener('submit', e=>{
+            e.preventDefault();
+            alert('Thanks — message sent (demo).');
+            e.target.reset();
+        });
+
+        // small parallax effect on scroll for hero background
+        window.addEventListener('scroll', ()=>{
+            const hero = document.querySelector('.hero');
+            const y = window.scrollY;
+            if(hero) hero.style.backgroundPosition = `center ${-y*0.08}px`;
+        });
+
+        // initial render
+        renderProducts();
+        updateCartUI();
+    </script>
+</body>
+</html>
